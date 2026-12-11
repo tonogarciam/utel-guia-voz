@@ -12,7 +12,7 @@ const MODELO = Deno.env.get("GUIA_MODELO") ?? "claude-haiku-5-5";
 const TOPE_DIARIO_VISITANTE = 30;
 
 const herramientas = [
-  { name: "navegar", description: "Lleva a la persona a la página de un programa. Úsala cuando muestre interés en un programa concreto.", input_schema: { type: "object", properties: { slug: { type: "string", description: "slug exacto del programa" } }, required: ["slug"] } },
+  { name: "navegar", description: "Lleva a la persona a una página del sitio. Para un programa usa /programas/<slug>; para otras secciones usa /<ruta> de PAGINAS (ej. /becas, /admisiones, /maestrias-en-linea). Úsala cuando la persona pida ver algo o muestre interés concreto.", input_schema: { type: "object", properties: { ruta: { type: "string", description: "ruta exacta que empieza con /" } }, required: ["ruta"] } },
   { name: "resaltar", description: "Resalta una sección de la página actual.", input_schema: { type: "object", properties: { seccion: { type: "string", enum: ["beca", "formulario", "programas"] } }, required: ["seccion"] } },
   { name: "abrir_formulario", description: "Abre el formulario para que la persona deje sus datos y un asesor la contacte. Úsala si pregunta precio, colegiatura, duración, fechas, beca exacta, o tras 3 intercambios con interés.", input_schema: { type: "object", properties: { programa_interes: { type: "string" } }, required: ["programa_interes"] } },
 ];
@@ -32,10 +32,12 @@ Deno.serve(async (req) => {
       if ((count ?? 0) >= TOPE_DIARIO_VISITANTE) return json({ conversation_id, texto: "Ya conversamos mucho hoy. Deja tus datos y un asesor te llama.", accion: { tipo: "abrir_formulario", valor: "" } });
     }
 
-    const [{ data: programas }, { data: faq }] = await Promise.all([
+    const [{ data: programas }, { data: faq }, { data: paginas }] = await Promise.all([
       sb.from("programs").select("slug,nombre,nivel,area,modalidad,descripcion"),
       sb.from("faq").select("tema,respuesta"),
+      sb.from("paginas").select("ruta,seccion,titulo,resumen"),
     ]);
+    const rutasValidas = new Set([...(paginas ?? []).map((p: any) => "/" + p.ruta), ...(programas ?? []).map((p: any) => "/programas/" + p.slug), "/", "/panel"]);
 
     let conv: { id: string; messages: any[] } | null = null;
     if (conversation_id) {
@@ -53,20 +55,21 @@ Deno.serve(async (req) => {
 
     const system = `Eres la asesora de admisiones por voz de una universidad en línea (demo con información pública de UTEL). Hablas español neutro, cálido y directo. Tus respuestas se leen en voz alta: máximo 2 frases cortas, sin listas, sin markdown, sin emojis.
 Reglas:
-- Solo usa los datos de PROGRAMAS y FAQ. Nunca inventes duración, colegiatura, fechas de inicio ni RVOE por programa: di que eso lo confirma un asesor y usa abrir_formulario.
-- Si la persona muestra interés en un programa, usa navegar con su slug exacto.
+- Solo usa los datos de PROGRAMAS, FAQ y PAGINAS. Nunca inventes duración, colegiatura, fechas de inicio ni RVOE por programa: di que eso lo confirma un asesor y usa abrir_formulario.
+- Si la persona muestra interés en un programa, usa navegar con /programas/<slug>. Si pregunta por modalidades, admisiones, validez, vida estudiantil u oferta por nivel, usa navegar a la ruta de PAGINAS que corresponda.
 - Si pregunta por becas, usa resaltar con "beca".
 - Después de 3 intercambios con interés, invita a dejar sus datos con abrir_formulario.
 - Siempre incluye texto hablado además de cualquier herramienta.
 Ruta actual: ${ruta_actual ?? "/"}. Intercambios previos: ${intercambios}.
 PROGRAMAS: ${JSON.stringify(programas)}
-FAQ: ${JSON.stringify(faq)}`;
+FAQ: ${JSON.stringify(faq)}
+PAGINAS: ${JSON.stringify(paginas)}`;
 
     const messages = [...historial, { role: "user", content: mensaje }];
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY")!, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model: MODELO, max_tokens: 300, system, tools: herramientas, messages }),
+      body: JSON.stringify({ model: MODELO, max_tokens: 400, system, tools: herramientas, messages }),
     });
     if (!r.ok) throw new Error(`Anthropic ${r.status}: ${await r.text()}`);
     const out = await r.json();
@@ -75,11 +78,16 @@ FAQ: ${JSON.stringify(faq)}`;
     const tool = out.content.find((c: any) => c.type === "tool_use");
     let accion: { tipo: string; valor: string } | null = null;
     if (tool) {
-      if (tool.name === "navegar") accion = { tipo: "navegar", valor: tool.input.slug };
+      if (tool.name === "navegar") {
+        let ruta = String(tool.input.ruta ?? "");
+        if (!ruta.startsWith("/")) ruta = "/" + ruta;
+        if (!rutasValidas.has(ruta) && rutasValidas.has("/programas" + ruta)) ruta = "/programas" + ruta;
+        if (rutasValidas.has(ruta)) accion = { tipo: "navegar", valor: ruta };
+      }
       if (tool.name === "resaltar") accion = { tipo: "resaltar", valor: tool.input.seccion };
       if (tool.name === "abrir_formulario") accion = { tipo: "abrir_formulario", valor: tool.input.programa_interes ?? "" };
     }
-    if (!texto) texto = accion?.tipo === "abrir_formulario" ? "Déjame tus datos y un asesor te confirma todo." : accion?.tipo === "navegar" ? "Te llevo a ese programa." : "Claro, aquí te lo muestro.";
+    if (!texto) texto = accion?.tipo === "abrir_formulario" ? "Déjame tus datos y un asesor te confirma todo." : accion?.tipo === "navegar" ? "Te llevo ahí." : "Claro, aquí te lo muestro.";
 
     const nuevos = [...(conv!.messages as any[]), { role: "user", content: mensaje }, { role: "assistant", content: texto }];
     await Promise.all([

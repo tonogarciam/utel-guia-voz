@@ -53,7 +53,7 @@ export default function Guia() {
     (a: Accion) => {
       if (!a) return;
       registrar("accion", { tipo: a.tipo, valor: a.valor });
-      if (a.tipo === "navegar" && a.valor) router.push(`/programas/${a.valor}`);
+      if (a.tipo === "navegar" && a.valor) router.push(a.valor.startsWith("/") ? a.valor : `/programas/${a.valor}`);
       if (a.tipo === "abrir_formulario") abrir(a.valor);
       if (a.tipo === "resaltar") {
         const destino = a.valor === "formulario" ? null : document.getElementById(a.valor);
