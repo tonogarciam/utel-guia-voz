@@ -3,6 +3,7 @@ import Link from "next/link";
 import "./globals.css";
 import Guia from "@/components/Guia";
 import { LeadProvider } from "@/components/LeadModal";
+import Menu from "@/components/Menu";
 
 export const metadata: Metadata = {
   title: "Guía de Voz · Asesora de admisiones",
@@ -19,9 +20,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
               <Link href="/" className="font-bold text-indigo-700">
                 🎓 Guía de Voz
               </Link>
+              <Menu />
               <div className="flex gap-4 text-sm">
-                <Link href="/#programas">Programas</Link>
-                <Link href="/#beca">Becas</Link>
+                <Link href="/becas">Becas</Link>
                 <Link href="/panel" className="font-semibold text-indigo-700">
                   Panel en vivo
                 </Link>
