@@ -29,6 +29,27 @@ export default function Guia() {
   const rutaRef = useRef(ruta);
   rutaRef.current = ruta;
 
+  // Persistencia: la conversación sobrevive a cualquier cambio de pantalla o recarga
+  useEffect(() => {
+    try {
+      const g = JSON.parse(sessionStorage.getItem("guia_estado") || "null");
+      if (g) {
+        setLineas(g.lineas || []);
+        setAbierta(!!g.abierta);
+        convRef.current = g.conv || null;
+        if (g.conv) setConversationId(g.conv);
+        manosLibresRef.current = !!g.manosLibres;
+        if (g.abierta && g.manosLibres) setTimeout(() => escucharRef.current(), 600);
+      }
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    try {
+      sessionStorage.setItem("guia_estado", JSON.stringify({ lineas: lineas.slice(-30), abierta, conv: convRef.current, manosLibres: manosLibresRef.current }));
+    } catch {}
+  }, [lineas, abierta]);
+
   useEffect(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const w = window as any;
