@@ -72,7 +72,7 @@ PAGINAS: ${JSON.stringify(paginas)}`;
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY")!, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model: MODELO, max_tokens: 400, system, tools: herramientas, messages }),
+      body: JSON.stringify({ model: MODELO, max_tokens: 600, system, tools: herramientas, messages }),
     });
     if (!r.ok) throw new Error(`Anthropic ${r.status}: ${await r.text()}`);
     const out = await r.json();
@@ -84,13 +84,18 @@ PAGINAS: ${JSON.stringify(paginas)}`;
       const r2 = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY")!, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ model: MODELO, max_tokens: 150, system, tools: herramientas, messages: [...messages, { role: "assistant", content: out.content }, { role: "user", content: [{ type: "tool_result", tool_use_id: tool.id, content: "hecho" }] }] }),
+        body: JSON.stringify({ model: MODELO, max_tokens: 150, system, tools: herramientas, messages: [...messages, { role: "assistant", content: out.content }, { role: "user", content: out.content.filter((c: any) => c.type === "tool_use").map((c: any) => ({ type: "tool_result", tool_use_id: c.id, content: "hecho" })) }] }),
       });
       if (r2.ok) {
         const out2 = await r2.json();
         const resto = out2.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join(" ").trim();
-        texto = resto ? `${texto} ${resto}` : texto.replace(/[,;:]?\s*\b(y|o|pero|que)$/i, ".");
+        if (resto) texto = `${texto} ${resto}`;
       }
+    }
+    // Red de seguridad: nunca regresar una frase cortada
+    if (texto && !/[.!?…]$/.test(texto)) {
+      const corte = Math.max(texto.lastIndexOf("."), texto.lastIndexOf("!"), texto.lastIndexOf("?"));
+      texto = corte > 20 ? texto.slice(0, corte + 1) : texto.replace(/[,;:]?\s*\b(y|o|pero|que|puedes \w+)$/i, "") + ".";
     }
     let accion: { tipo: string; valor: string } | null = null;
     if (tool) {
