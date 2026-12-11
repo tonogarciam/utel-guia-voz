@@ -22,6 +22,9 @@ export default function Guia() {
   const [texto, setTexto] = useState("");
   const [vozDisponible, setVozDisponible] = useState(true);
   const recRef = useRef<SR>(null);
+  const manosLibresRef = useRef(false);
+  const escucharRef = useRef<() => void>(() => {});
+  const silenciosRef = useRef(0);
   const convRef = useRef<string | null>(conversationId);
   const rutaRef = useRef(ruta);
   rutaRef.current = ruta;
@@ -100,6 +103,7 @@ export default function Guia() {
         setLineas((l) => [...l, { de: "guia", texto: "Perdón, se cortó la conexión. ¿Me lo repites?" }]);
       }
       setEstado("inactiva");
+      if (manosLibresRef.current) setTimeout(() => escucharRef.current(), 350);
     },
     [ejecutar, hablar, setConversationId],
   );
@@ -114,14 +118,30 @@ export default function Guia() {
     rec.lang = "es-MX";
     rec.interimResults = false;
     rec.maxAlternatives = 1;
+    manosLibresRef.current = true;
+    let oyo = false;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    rec.onresult = (e: any) => enviar(e.results[0][0].transcript);
-    rec.onerror = () => setEstado("inactiva");
-    rec.onend = () => setEstado((s) => (s === "escuchando" ? "inactiva" : s));
+    rec.onresult = (e: any) => {
+      oyo = true;
+      silenciosRef.current = 0;
+      enviar(e.results[0][0].transcript);
+    };
+    rec.onerror = () => {};
+    rec.onend = () => {
+      if (oyo) return;
+      // Silencio: vuelve a escuchar unas veces para que la conversación fluya
+      if (manosLibresRef.current && silenciosRef.current < 4) {
+        silenciosRef.current += 1;
+        setTimeout(() => escucharRef.current(), 250);
+      } else setEstado("inactiva");
+    };
     recRef.current = rec;
     setEstado("escuchando");
-    rec.start();
+    try {
+      rec.start();
+    } catch {}
   }, [enviar]);
+  escucharRef.current = escuchar;
 
   const abrirGuia = useCallback(async () => {
     setAbierta(true);
@@ -132,10 +152,12 @@ export default function Guia() {
       await hablar(saludo);
       setEstado("inactiva");
     }
+    silenciosRef.current = 0;
+    escucharRef.current();
   }, [hablar, lineas.length]);
 
   const etiqueta: Record<Estado, string> = {
-    inactiva: vozDisponible ? "Toca para hablar" : "Escríbeme abajo",
+    inactiva: vozDisponible ? "Toca el micrófono para hablar" : "Escríbeme abajo",
     escuchando: "Te escucho…",
     pensando: "Pensando…",
     hablando: "Hablando…",
@@ -154,6 +176,7 @@ export default function Guia() {
               aria-label="Cerrar"
               onClick={() => {
                 setAbierta(false);
+                manosLibresRef.current = false;
                 window.speechSynthesis?.cancel();
                 recRef.current?.abort?.();
               }}

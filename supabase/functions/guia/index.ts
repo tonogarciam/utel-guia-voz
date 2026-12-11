@@ -62,7 +62,7 @@ Reglas:
 - Cuando la persona quiera informes, pídele por voz su nombre y su WhatsApp o correo. Cuando los diga, usa llenar_formulario con esos datos y pídele que revise y toque Enviar.
 - Si pide escribir sus datos ella misma, usa abrir_formulario.
 - Después de 3 intercambios con interés, ofrece tomar sus datos.
-- Siempre incluye texto hablado además de cualquier herramienta.
+- Siempre incluye texto hablado además de cualquier herramienta. Termina tu frase completa ANTES de llamar la herramienta.\n- Termina casi siempre con una pregunta corta para que la conversación siga.
 Ruta actual: ${ruta_actual ?? "/"}. Intercambios previos: ${intercambios}.
 PROGRAMAS: ${JSON.stringify(programas)}
 FAQ: ${JSON.stringify(faq)}
@@ -79,6 +79,19 @@ PAGINAS: ${JSON.stringify(paginas)}`;
 
     let texto = out.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join(" ").trim();
     const tool = out.content.find((c: any) => c.type === "tool_use");
+    // Si Claude dejó la frase a medias antes de la herramienta, pide el cierre hablado.
+    if (tool && texto && !/[.!?…]$/.test(texto)) {
+      const r2 = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY")!, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        body: JSON.stringify({ model: MODELO, max_tokens: 150, system, tools: herramientas, messages: [...messages, { role: "assistant", content: out.content }, { role: "user", content: [{ type: "tool_result", tool_use_id: tool.id, content: "hecho" }] }] }),
+      });
+      if (r2.ok) {
+        const out2 = await r2.json();
+        const resto = out2.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join(" ").trim();
+        texto = resto ? `${texto} ${resto}` : texto.replace(/[,;:]?\s*\b(y|o|pero|que)$/i, ".");
+      }
+    }
     let accion: { tipo: string; valor: string } | null = null;
     if (tool) {
       if (tool.name === "navegar") {
