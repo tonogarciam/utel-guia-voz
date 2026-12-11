@@ -1,0 +1,95 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
+
+const MODELO = Deno.env.get("GUIA_MODELO") ?? "claude-haiku-5-5";
+const TOPE_DIARIO_VISITANTE = 30;
+
+const herramientas = [
+  { name: "navegar", description: "Lleva a la persona a la página de un programa. Úsala cuando muestre interés en un programa concreto.", input_schema: { type: "object", properties: { slug: { type: "string", description: "slug exacto del programa" } }, required: ["slug"] } },
+  { name: "resaltar", description: "Resalta una sección de la página actual.", input_schema: { type: "object", properties: { seccion: { type: "string", enum: ["beca", "formulario", "programas"] } }, required: ["seccion"] } },
+  { name: "abrir_formulario", description: "Abre el formulario para que la persona deje sus datos y un asesor la contacte. Úsala si pregunta precio, colegiatura, duración, fechas, beca exacta, o tras 3 intercambios con interés.", input_schema: { type: "object", properties: { programa_interes: { type: "string" } }, required: ["programa_interes"] } },
+];
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ error: "POST" }, 405);
+  try {
+    const { visitor_id, conversation_id, mensaje, ruta_actual } = await req.json();
+    if (!mensaje || typeof mensaje !== "string" || mensaje.length > 1000) return json({ error: "mensaje inválido" }, 400);
+    const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+
+    // Tope por visitante por día
+    if (visitor_id) {
+      const desde = new Date(Date.now() - 864e5).toISOString();
+      const { count } = await sb.from("eventos").select("id", { count: "exact", head: true }).eq("visitor_id", visitor_id).eq("tipo", "mensaje_guia").gte("created_at", desde);
+      if ((count ?? 0) >= TOPE_DIARIO_VISITANTE) return json({ conversation_id, texto: "Ya conversamos mucho hoy. Deja tus datos y un asesor te llama.", accion: { tipo: "abrir_formulario", valor: "" } });
+    }
+
+    const [{ data: programas }, { data: faq }] = await Promise.all([
+      sb.from("programs").select("slug,nombre,nivel,area,modalidad,descripcion"),
+      sb.from("faq").select("tema,respuesta"),
+    ]);
+
+    let conv: { id: string; messages: any[] } | null = null;
+    if (conversation_id) {
+      const { data } = await sb.from("conversations").select("id,messages").eq("id", conversation_id).maybeSingle();
+      conv = data;
+    }
+    if (!conv) {
+      const { data, error } = await sb.from("conversations").insert({ visitor_id, messages: [] }).select("id,messages").single();
+      if (error) throw error;
+      conv = data;
+    }
+
+    const historial = (conv!.messages as any[]).slice(-12);
+    const intercambios = historial.filter((m) => m.role === "user").length;
+
+    const system = `Eres la asesora de admisiones por voz de una universidad en línea (demo con información pública de UTEL). Hablas español neutro, cálido y directo. Tus respuestas se leen en voz alta: máximo 2 frases cortas, sin listas, sin markdown, sin emojis.
+Reglas:
+- Solo usa los datos de PROGRAMAS y FAQ. Nunca inventes duración, colegiatura, fechas de inicio ni RVOE por programa: di que eso lo confirma un asesor y usa abrir_formulario.
+- Si la persona muestra interés en un programa, usa navegar con su slug exacto.
+- Si pregunta por becas, usa resaltar con "beca".
+- Después de 3 intercambios con interés, invita a dejar sus datos con abrir_formulario.
+- Siempre incluye texto hablado además de cualquier herramienta.
+Ruta actual: ${ruta_actual ?? "/"}. Intercambios previos: ${intercambios}.
+PROGRAMAS: ${JSON.stringify(programas)}
+FAQ: ${JSON.stringify(faq)}`;
+
+    const messages = [...historial, { role: "user", content: mensaje }];
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY")!, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({ model: MODELO, max_tokens: 300, system, tools: herramientas, messages }),
+    });
+    if (!r.ok) throw new Error(`Anthropic ${r.status}: ${await r.text()}`);
+    const out = await r.json();
+
+    let texto = out.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join(" ").trim();
+    const tool = out.content.find((c: any) => c.type === "tool_use");
+    let accion: { tipo: string; valor: string } | null = null;
+    if (tool) {
+      if (tool.name === "navegar") accion = { tipo: "navegar", valor: tool.input.slug };
+      if (tool.name === "resaltar") accion = { tipo: "resaltar", valor: tool.input.seccion };
+      if (tool.name === "abrir_formulario") accion = { tipo: "abrir_formulario", valor: tool.input.programa_interes ?? "" };
+    }
+    if (!texto) texto = accion?.tipo === "abrir_formulario" ? "Déjame tus datos y un asesor te confirma todo." : accion?.tipo === "navegar" ? "Te llevo a ese programa." : "Claro, aquí te lo muestro.";
+
+    const nuevos = [...(conv!.messages as any[]), { role: "user", content: mensaje }, { role: "assistant", content: texto }];
+    await Promise.all([
+      sb.from("conversations").update({ messages: nuevos }).eq("id", conv!.id),
+      sb.from("eventos").insert({ visitor_id, tipo: "mensaje_guia", datos: { conversation_id: conv!.id, ruta: ruta_actual, accion } }),
+    ]);
+
+    return json({ conversation_id: conv!.id, texto, accion });
+  } catch (e) {
+    console.error(e);
+    return json({ texto: "Perdón, tuve un problema. ¿Me lo repites?", accion: null, error: String(e) }, 200);
+  }
+});
