@@ -3,18 +3,23 @@
 import { createContext, useCallback, useContext, useState } from "react";
 import { registrar, supabase } from "@/lib/supabase";
 
-type Ctx = { abrir: (programa?: string) => void; conversationId: string | null; setConversationId: (id: string | null) => void };
+type Datos = { nombre?: string; email?: string; telefono?: string; programa_interes?: string };
+type Ctx = { abrir: (programa?: string, datos?: Datos) => void; conversationId: string | null; setConversationId: (id: string | null) => void };
 const LeadCtx = createContext<Ctx>({ abrir: () => {}, conversationId: null, setConversationId: () => {} });
 export const useLead = () => useContext(LeadCtx);
 
 export function LeadProvider({ children }: { children: React.ReactNode }) {
   const [abierto, setAbierto] = useState(false);
   const [programa, setPrograma] = useState("");
+  const [datos, setDatos] = useState<Datos>({});
+  const [version, setVersion] = useState(0);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [estado, setEstado] = useState<"idle" | "enviando" | "ok" | "error">("idle");
 
-  const abrir = useCallback((p?: string) => {
-    setPrograma(p ?? "");
+  const abrir = useCallback((p?: string, d?: Datos) => {
+    setPrograma(d?.programa_interes || p || "");
+    setDatos(d ?? {});
+    setVersion((v) => v + 1);
     setEstado("idle");
     setAbierto(true);
   }, []);
@@ -62,12 +67,13 @@ export function LeadProvider({ children }: { children: React.ReactNode }) {
                 </button>
               </div>
             ) : (
-              <form onSubmit={enviar} className="space-y-3">
+              <form key={version} onSubmit={enviar} className="space-y-3">
                 <h3 className="text-xl font-bold text-slate-900">Recibe informes sin costo</h3>
+                {datos.nombre && <p className="rounded-lg bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700">🎙️ La asesora llenó tus datos. Revisa y toca Enviar.</p>}
                 <p className="text-sm text-slate-600">Un asesor te confirma colegiatura, beca y fecha de inicio.</p>
-                <input name="nombre" required maxLength={120} placeholder="Nombre" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                <input name="email" type="email" placeholder="Correo" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-                <input name="telefono" type="tel" placeholder="WhatsApp" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                <input name="nombre" defaultValue={datos.nombre} required maxLength={120} placeholder="Nombre" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                <input name="email" defaultValue={datos.email} type="email" placeholder="Correo" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                <input name="telefono" defaultValue={datos.telefono} type="tel" placeholder="WhatsApp" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                 <input name="programa" defaultValue={programa} placeholder="Programa de interés" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                 <button disabled={estado === "enviando"} className="w-full rounded-full bg-emerald-600 py-3 font-semibold text-white hover:bg-emerald-700 disabled:opacity-60">
                   {estado === "enviando" ? "Enviando…" : "Quiero informes"}

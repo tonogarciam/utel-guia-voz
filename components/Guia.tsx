@@ -6,7 +6,7 @@ import { SUPABASE_KEY, SUPABASE_URL, registrar, visitorId } from "@/lib/supabase
 import { useLead } from "./LeadModal";
 
 type Estado = "inactiva" | "escuchando" | "pensando" | "hablando";
-type Accion = { tipo: "navegar" | "resaltar" | "abrir_formulario"; valor: string } | null;
+type Accion = { tipo: "navegar" | "resaltar" | "abrir_formulario" | "llenar_formulario"; valor: string } | null;
 type Linea = { de: "tu" | "guia"; texto: string };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -55,6 +55,13 @@ export default function Guia() {
       registrar("accion", { tipo: a.tipo, valor: a.valor });
       if (a.tipo === "navegar" && a.valor) router.push(a.valor.startsWith("/") ? a.valor : `/programas/${a.valor}`);
       if (a.tipo === "abrir_formulario") abrir(a.valor);
+      if (a.tipo === "llenar_formulario") {
+        try {
+          abrir(undefined, JSON.parse(a.valor));
+        } catch {
+          abrir();
+        }
+      }
       if (a.tipo === "resaltar") {
         const destino = a.valor === "formulario" ? null : document.getElementById(a.valor);
         if (a.valor === "formulario") return abrir("");

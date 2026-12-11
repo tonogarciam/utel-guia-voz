@@ -14,6 +14,7 @@ const TOPE_DIARIO_VISITANTE = 30;
 const herramientas = [
   { name: "navegar", description: "Lleva a la persona a una página del sitio. Para un programa usa /programas/<slug>; para otras secciones usa /<ruta> de PAGINAS (ej. /becas, /admisiones, /maestrias-en-linea). Úsala cuando la persona pida ver algo o muestre interés concreto.", input_schema: { type: "object", properties: { ruta: { type: "string", description: "ruta exacta que empieza con /" } }, required: ["ruta"] } },
   { name: "resaltar", description: "Resalta una sección de la página actual.", input_schema: { type: "object", properties: { seccion: { type: "string", enum: ["beca", "formulario", "programas"] } }, required: ["seccion"] } },
+  { name: "llenar_formulario", description: "Llena el formulario de informes con los datos que la persona dijo en la conversación (nombre, correo, WhatsApp, programa). Úsala en cuanto tengas al menos el nombre y un medio de contacto. Solo usa datos que la persona dijo; nunca inventes.", input_schema: { type: "object", properties: { nombre: { type: "string" }, email: { type: "string" }, telefono: { type: "string" }, programa_interes: { type: "string" } }, required: ["nombre"] } },
   { name: "abrir_formulario", description: "Abre el formulario para que la persona deje sus datos y un asesor la contacte. Úsala si pregunta precio, colegiatura, duración, fechas, beca exacta, o tras 3 intercambios con interés.", input_schema: { type: "object", properties: { programa_interes: { type: "string" } }, required: ["programa_interes"] } },
 ];
 
@@ -58,7 +59,9 @@ Reglas:
 - Solo usa los datos de PROGRAMAS, FAQ y PAGINAS. Nunca inventes duración, colegiatura, fechas de inicio ni RVOE por programa: di que eso lo confirma un asesor y usa abrir_formulario.
 - Si la persona muestra interés en un programa, usa navegar con /programas/<slug>. Si pregunta por modalidades, admisiones, validez, vida estudiantil u oferta por nivel, usa navegar a la ruta de PAGINAS que corresponda.
 - Si pregunta por becas, usa resaltar con "beca".
-- Después de 3 intercambios con interés, invita a dejar sus datos con abrir_formulario.
+- Cuando la persona quiera informes, pídele por voz su nombre y su WhatsApp o correo. Cuando los diga, usa llenar_formulario con esos datos y pídele que revise y toque Enviar.
+- Si pide escribir sus datos ella misma, usa abrir_formulario.
+- Después de 3 intercambios con interés, ofrece tomar sus datos.
 - Siempre incluye texto hablado además de cualquier herramienta.
 Ruta actual: ${ruta_actual ?? "/"}. Intercambios previos: ${intercambios}.
 PROGRAMAS: ${JSON.stringify(programas)}
@@ -85,8 +88,10 @@ PAGINAS: ${JSON.stringify(paginas)}`;
         if (rutasValidas.has(ruta)) accion = { tipo: "navegar", valor: ruta };
       }
       if (tool.name === "resaltar") accion = { tipo: "resaltar", valor: tool.input.seccion };
+      if (tool.name === "llenar_formulario") accion = { tipo: "llenar_formulario", valor: JSON.stringify({ nombre: tool.input.nombre ?? "", email: tool.input.email ?? "", telefono: tool.input.telefono ?? "", programa_interes: tool.input.programa_interes ?? "" }) };
       if (tool.name === "abrir_formulario") accion = { tipo: "abrir_formulario", valor: tool.input.programa_interes ?? "" };
     }
+    if (!texto && accion?.tipo === "llenar_formulario") texto = "Listo, ya llené tus datos. Revísalos y toca Enviar.";
     if (!texto) texto = accion?.tipo === "abrir_formulario" ? "Déjame tus datos y un asesor te confirma todo." : accion?.tipo === "navegar" ? "Te llevo ahí." : "Claro, aquí te lo muestro.";
 
     const nuevos = [...(conv!.messages as any[]), { role: "user", content: mensaje }, { role: "assistant", content: texto }];
